@@ -1,0 +1,383 @@
+version: '3.9'
+
+# ============================================================
+# KaamSetu — Production Docker Compose (JavaScript)
+# Usage: docker-compose up -d
+# ============================================================
+
+x-common-env: &common-env
+  NODE_ENV: production
+  DATABASE_URL: postgresql://kaamsetu:${DB_PASSWORD}@postgres:5432/kaamsetu
+  REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
+  REDIS_PASSWORD: ${REDIS_PASSWORD}
+  KAFKA_BROKER: kafka:9092
+  JWT_SECRET: ${JWT_SECRET}
+  JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET}
+  AI_SERVICE_URL: http://ai-service:8001
+  LOG_LEVEL: info
+
+x-service-defaults: &service-defaults
+  restart: unless-stopped
+  networks:
+    - kaamsetu-network
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+services:
+  # ─── Infrastructure ────────────────────────────────────────
+  postgres:
+    <<: *service-defaults
+    image: postgis/postgis:15-3.4
+    container_name: kaamsetu-postgres
+    environment:
+      POSTGRES_DB: kaamsetu
+      POSTGRES_USER: kaamsetu
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./migrations.sql:/docker-entrypoint-initdb.d/01-migrations.sql:ro
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kaamsetu"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  redis:
+    <<: *service-defaults
+    image: redis:7-alpine
+    container_name: kaamsetu-redis
+    command: redis-server --maxmemory 512mb --maxmemory-policy allkeys-lru --requirepass ${REDIS_PASSWORD}
+    volumes:
+      - redis-data:/data
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  zookeeper:
+    <<: *service-defaults
+    image: confluentinc/cp-zookeeper:7.4.0
+    container_name: kaamsetu-zookeeper
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    volumes:
+      - zookeeper-data:/var/lib/zookeeper/data
+
+  kafka:
+    <<: *service-defaults
+    image: confluentinc/cp-kafka:7.4.0
+    container_name: kaamsetu-kafka
+    depends_on:
+      - zookeeper
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_LOG_RETENTION_HOURS: 168
+      KAFKA_MESSAGE_MAX_BYTES: 10485760
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    ports:
+      - "9092:9092"
+    healthcheck:
+      test: ["CMD-SHELL", "kafka-topics.sh --list --bootstrap-server localhost:9092"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 40s
+
+  # ─── API Gateway (Nginx) ───────────────────────────────────
+  nginx:
+    <<: *service-defaults
+    image: nginx:1.25-alpine
+    container_name: kaamsetu-nginx
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ../nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - nginx-logs:/var/log/nginx
+    depends_on:
+      - auth-service
+      - job-service
+      - payment-service
+      - realtime-service
+      - notification-service
+
+  # ─── Microservices ─────────────────────────────────────────
+  auth-service:
+    <<: *service-defaults
+    build:
+      context: ../../services/auth
+      dockerfile: Dockerfile
+    container_name: kaamsetu-auth
+    environment:
+      <<: *common-env
+      PORT: 3001
+      MSG91_AUTH_KEY: ${MSG91_AUTH_KEY}
+      UIDAI_API_URL: ${UIDAI_API_URL}
+      UIDAI_API_KEY: ${UIDAI_API_KEY}
+      RAZORPAY_API_URL: https://api.razorpay.com/v1
+      RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID}
+      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET}
+      AADHAAR_ENCRYPT_KEY: ${AADHAAR_ENCRYPT_KEY}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3001/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  user-service:
+    <<: *service-defaults
+    build:
+      context: ../../services/user
+      dockerfile: Dockerfile
+    container_name: kaamsetu-user
+    environment:
+      <<: *common-env
+      PORT: 3002
+      AWS_BUCKET: ${AWS_S3_BUCKET}
+      AWS_REGION: ${AWS_REGION}
+      AWS_ACCESS_KEY: ${AWS_ACCESS_KEY_ID}
+      AWS_SECRET_KEY: ${AWS_SECRET_ACCESS_KEY}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3002/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  job-service:
+    <<: *service-defaults
+    build:
+      context: ../../services/job
+      dockerfile: Dockerfile
+    container_name: kaamsetu-job
+    environment:
+      <<: *common-env
+      PORT: 3003
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3003/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  matching-service:
+    <<: *service-defaults
+    build:
+      context: ../../services/matching
+      dockerfile: Dockerfile
+    container_name: kaamsetu-matching
+    environment:
+      <<: *common-env
+      PORT: 3004
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+
+  payment-service:
+    <<: *service-defaults
+    build:
+      context: ../../services/payment
+      dockerfile: Dockerfile
+    container_name: kaamsetu-payment
+    environment:
+      <<: *common-env
+      PORT: 3005
+      RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID}
+      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET}
+      RAZORPAY_ACCOUNT_NUMBER: ${RAZORPAY_ACCOUNT_NUMBER}
+      RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3005/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  notification-service:
+    <<: *service-defaults
+    build:
+      context: ../../services/notification
+      dockerfile: Dockerfile
+    container_name: kaamsetu-notification
+    environment:
+      <<: *common-env
+      PORT: 3006
+      FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID}
+      FIREBASE_CLIENT_EMAIL: ${FIREBASE_CLIENT_EMAIL}
+      FIREBASE_PRIVATE_KEY: ${FIREBASE_PRIVATE_KEY}
+      WHATSAPP_ACCESS_TOKEN: ${WHATSAPP_ACCESS_TOKEN}
+      WHATSAPP_PHONE_NUMBER_ID: ${WHATSAPP_PHONE_NUMBER_ID}
+      WHATSAPP_VERIFY_TOKEN: ${WHATSAPP_VERIFY_TOKEN}
+      MSG91_AUTH_KEY: ${MSG91_AUTH_KEY}
+      TWILIO_ACCOUNT_SID: ${TWILIO_ACCOUNT_SID}
+      TWILIO_AUTH_TOKEN: ${TWILIO_AUTH_TOKEN}
+      TWILIO_PHONE_NUMBER: ${TWILIO_PHONE_NUMBER}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+
+  realtime-service:
+    <<: *service-defaults
+    build:
+      context: ../../services/realtime
+      dockerfile: Dockerfile
+    container_name: kaamsetu-realtime
+    environment:
+      <<: *common-env
+      PORT: 3007
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3007/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  ai-service:
+    <<: *service-defaults
+    build:
+      context: ../../services/ai
+      dockerfile: Dockerfile
+    container_name: kaamsetu-ai
+    environment:
+      DATABASE_URL: postgresql://kaamsetu:${DB_PASSWORD}@postgres:5432/kaamsetu
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
+      KAFKA_BROKER: kafka:9092
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+      PORT: 8001
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+          cpus: '2.0'
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8001/health"]
+      interval: 60s
+      timeout: 15s
+      retries: 3
+      start_period: 120s
+
+  admin-service:
+    <<: *service-defaults
+    build:
+      context: ../../services/admin
+      dockerfile: Dockerfile
+    container_name: kaamsetu-admin
+    environment:
+      <<: *common-env
+      PORT: 3008
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3008/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  # ─── Monitoring ────────────────────────────────────────────
+  prometheus:
+    <<: *service-defaults
+    image: prom/prometheus:latest
+    container_name: kaamsetu-prometheus
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "9090:9090"
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.retention.time=30d'
+      - '--web.enable-lifecycle'
+
+  grafana:
+    <<: *service-defaults
+    image: grafana/grafana:latest
+    container_name: kaamsetu-grafana
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_SERVER_ROOT_URL: http://localhost:3100
+    volumes:
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "3100:3000"
+    depends_on:
+      - prometheus
+
+networks:
+  kaamsetu-network:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.20.0.0/16
+
+volumes:
+  postgres-data:
+  redis-data:
+  kafka-data:
+  zookeeper-data:
+  nginx-logs:
+  prometheus-data:
+  grafana-data:
