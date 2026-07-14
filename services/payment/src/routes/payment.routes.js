@@ -1,0 +1,14 @@
+'use strict';
+const { Router } = require('express');
+const c = require('../controllers/payment.controller');
+const { requireAuth } = require('@kaamsetu/shared-auth');
+const r = Router();
+r.post('/escrow/create',   requireAuth('employer'),   c.createEscrow);
+r.post('/escrow/verify',   requireAuth('employer'),   c.verifyEscrow);
+r.post('/:id/release',     requireAuth('employer'),   c.releasePayment);
+r.post('/withdraw',        requireAuth('worker'),     c.withdraw);
+r.get('/wallet',           requireAuth('worker'),     c.getWallet);
+r.post('/advance',         requireAuth('worker'),     c.requestAdvance);
+r.get('/history',          requireAuth('employer'),   c.getHistory);
+r.post('/webhook',         c.webhook);
+module.exports = r;
