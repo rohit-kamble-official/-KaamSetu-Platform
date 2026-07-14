@@ -1,0 +1,79 @@
+{
+  "expo": {
+    "name": "KaamSetu",
+    "slug": "kaamsetu",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "backgroundColor": "#F8FAFC",
+    "splash": {
+      "image": "./assets/splash.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#1C2B6E"
+    },
+    "assetBundlePatterns": ["**/*"],
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "in.kaamsetu.app",
+      "buildNumber": "1",
+      "infoPlist": {
+        "NSLocationWhenInUseUsageDescription": "KaamSetu needs your location to show nearby jobs and verify work site check-in.",
+        "NSLocationAlwaysAndWhenInUseUsageDescription": "KaamSetu uses background location to verify GPS check-in for your active jobs.",
+        "NSMicrophoneUsageDescription": "KaamSetu needs microphone access for voice job search and application.",
+        "NSCameraUsageDescription": "KaamSetu needs camera access for Aadhaar face verification and work proof upload.",
+        "NSPhotoLibraryUsageDescription": "KaamSetu needs photo library access to upload work proof images."
+      }
+    },
+    "android": {
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#1C2B6E"
+      },
+      "package": "in.kaamsetu.app",
+      "versionCode": 1,
+      "permissions": [
+        "ACCESS_FINE_LOCATION",
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_BACKGROUND_LOCATION",
+        "RECORD_AUDIO",
+        "CAMERA",
+        "READ_EXTERNAL_STORAGE",
+        "WRITE_EXTERNAL_STORAGE",
+        "RECEIVE_BOOT_COMPLETED",
+        "VIBRATE"
+      ],
+      "googleServicesFile": "./google-services.json"
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-location",
+      [
+        "expo-camera",
+        { "cameraPermission": "Allow KaamSetu to access your camera for face verification and work proof." }
+      ],
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/notification-icon.png",
+          "color": "#E8470A",
+          "sounds": ["./assets/notification.wav"]
+        }
+      ]
+    ],
+    "extra": {
+      "apiUrl": "https://api.kaamsetu.in/api/v1",
+      "realtimeUrl": "wss://api.kaamsetu.in",
+      "razorpayKeyId": "rzp_live_xxx",
+      "eas": { "projectId": "kaamsetu-prod" }
+    },
+    "updates": {
+      "fallbackToCacheTimeout": 0,
+      "url": "https://u.expo.dev/kaamsetu-prod"
+    },
+    "runtimeVersion": { "policy": "sdkVersion" }
+  }
+}
