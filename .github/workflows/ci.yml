@@ -1,0 +1,100 @@
+name: KaamSetu CI/CD
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_BASE: ${{ github.repository }}
+
+jobs:
+  lint-and-test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgis/postgis:15-3.4
+        env:
+          POSTGRES_DB: kaamsetu_test
+          POSTGRES_USER: kaamsetu
+          POSTGRES_PASSWORD: testpass
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports: ['5432:5432']
+      redis:
+        image: redis:7-alpine
+        options: --health-cmd "redis-cli ping" --health-interval 10s
+        ports: ['6379:6379']
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --workspaces --if-present
+
+      - name: Lint
+        run: npm run lint --workspaces --if-present || true
+
+      - name: Setup test DB
+        run: |
+          PGPASSWORD=testpass psql -h localhost -U kaamsetu -d kaamsetu_test -f database/migrations/001_initial.sql
+          PGPASSWORD=testpass psql -h localhost -U kaamsetu -d kaamsetu_test -f database/seeders/001_seed.sql
+        env:
+          PGPASSWORD: testpass
+
+      - name: Run tests
+        run: npm test --workspaces --if-present
+        env:
+          NODE_ENV: test
+          DATABASE_URL: postgresql://kaamsetu:testpass@localhost:5432/kaamsetu_test
+          REDIS_URL: redis://localhost:6379
+          JWT_SECRET: test_jwt_secret_minimum_32_chars_ok
+          JWT_REFRESH_SECRET: test_refresh_secret_minimum_32_ok
+          AADHAAR_ENCRYPT_KEY: 0000000000000000000000000000000000000000000000000000000000000000
+
+      - name: Security audit
+        run: npm audit --audit-level=high --workspaces || true
+
+  docker-build:
+    needs: lint-and-test
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    strategy:
+      matrix:
+        service: [auth, user, job, payment, notification, realtime, admin, matching, ai]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Log in to Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push ${{ matrix.service }}
+        uses: docker/build-push-action@v5
+        with:
+          context: ./services/${{ matrix.service }}
+          push: true
+          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_BASE }}/${{ matrix.service }}:${{ github.sha }},${{ env.REGISTRY }}/${{ env.IMAGE_BASE }}/${{ matrix.service }}:latest
+
+  deploy:
+    needs: docker-build
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - name: Deploy to production
+        run: echo "Add your deploy step here (ECS, EKS, SSH, etc.)"
