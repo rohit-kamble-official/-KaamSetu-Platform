@@ -1,0 +1,6 @@
+{
+  "name": "@kaamsetu/shared-types",
+  "version": "1.0.0",
+  "main": "src/index.js",
+  "description": "KaamSetu shared constants (types removed for JS migration)"
+}
