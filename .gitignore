@@ -1,0 +1,41 @@
+# Dependencies
+node_modules/
+.npm/
+
+# Environment - NEVER commit these
+.env
+.env.local
+.env.production
+.env.staging
+
+# Build outputs
+dist/
+build/
+*.tsbuildinfo
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+
+# Database / data
+postgres-data/
+redis-data/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+*.swp
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Docker
+.docker/

@@ -1,0 +1,29 @@
+{
+  "name": "kaamsetu",
+  "version": "2.0.0",
+  "description": "India's Workforce Operating System",
+  "private": true,
+  "workspaces": ["apps/*","services/*","packages/*"],
+  "scripts": {
+    "dev":           "docker-compose up -d postgres redis kafka zookeeper && concurrently \"npm run dev -w=services/auth\" \"npm run dev -w=services/user\" \"npm run dev -w=services/job\"",
+    "dev:web":       "npm run dev -w=apps/web",
+    "dev:admin":     "npm run dev -w=apps/admin",
+    "build":         "npm run build --workspaces --if-present",
+    "test":          "npm test --workspaces --if-present",
+    "lint":          "eslint . --ext .js,.jsx --ignore-path .gitignore",
+    "docker:up":     "docker-compose up -d",
+    "docker:down":   "docker-compose down",
+    "docker:build":  "docker-compose build",
+    "docker:logs":   "docker-compose logs -f",
+    "db:migrate":    "docker exec ks-postgres psql -U kaamsetu -d kaamsetu -f /docker-entrypoint-initdb.d/01_schema.sql",
+    "db:seed":       "docker exec ks-postgres psql -U kaamsetu -d kaamsetu -f /docker-entrypoint-initdb.d/02_seed.sql"
+  },
+  "devDependencies": {
+    "concurrently":   "^8.2.0",
+    "eslint":         "^8.56.0",
+    "eslint-plugin-react": "^7.33.2",
+    "nodemon":        "^3.0.2",
+    "prettier":       "^3.0.3"
+  },
+  "engines": { "node": ">=20.0.0", "npm": ">=9.0.0" }
+}
