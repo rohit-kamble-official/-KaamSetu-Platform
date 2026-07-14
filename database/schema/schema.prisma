@@ -1,0 +1,515 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole { worker employer admin super_admin }
+enum Language { hi mr en ta te bn kn gu pa }
+enum KycStatus { none aadhaar_pending face_pending bank_pending complete }
+enum AvailabilityStatus { available busy offline }
+enum JobStatus { draft active paused filled completed cancelled disputed }
+enum ApplicationStatus { applied ai_matched shortlisted hired rejected withdrawn }
+enum PaymentStatus { pending held_escrow released refunded disputed failed }
+enum NotificationType { job_match application_update payment_released payment_received sos_alert kyc_update chat_message schedule_reminder training_complete admin_broadcast }
+enum DisputeStatus { open under_review resolved closed }
+enum FraudStatus { flagged investigating cleared banned }
+enum SosStatus { active resolved }
+enum LoanStatus { pending disbursed repaid defaulted }
+enum TradeCategory { electrician plumber painter driver welder carpenter mason cleaner delivery labour security_guard cook gardener other }
+
+model User {
+  id          String    @id @default(uuid())
+  phone       String    @unique
+  name        String    @default("")
+  role        UserRole
+  language    Language  @default(hi)
+  kycStatus   KycStatus @default(none) @map("kyc_status")
+  isActive    Boolean   @default(true) @map("is_active")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  workerProfile   WorkerProfile?
+  employerProfile EmployerProfile?
+  devices         UserDevice[]
+  notifications   Notification[]
+  sentMessages    Message[]        @relation("SentMessages")
+  auditLogs       AuditLog[]
+  sosAlerts       SosAlert[]
+  emergencyContacts EmergencyContact[]
+  referralsGiven  Referral[]       @relation("ReferrerRelation")
+  fraudReports    FraudReport[]
+  supportTickets  SupportTicket[]
+
+  @@map("users")
+}
+
+model WorkerProfile {
+  id               String            @id @default(uuid())
+  userId           String            @unique @map("user_id")
+  tradeCategory    TradeCategory?    @map("trade_category")
+  skills           String[]
+  experienceYears  Int               @default(0) @map("experience_years")
+  dailyRateMin     Int               @default(0) @map("daily_rate_min")
+  dailyRateMax     Int               @default(0) @map("daily_rate_max")
+  locationCity     String?           @map("location_city")
+  locationLat      Float?            @map("location_lat")
+  locationLng      Float?            @map("location_lng")
+  bio              String?
+  profilePhotoUrl  String?           @map("profile_photo_url")
+  aadhaarHash      String?           @map("aadhaar_hash")
+  aadhaarVerified  Boolean           @default(false) @map("aadhaar_verified")
+  aadhaarName      String?           @map("aadhaar_name")
+  faceVerified     Boolean           @default(false) @map("face_verified")
+  bankVerified     Boolean           @default(false) @map("bank_verified")
+  bankAccount      String?           @map("bank_account")
+  bankIfsc         String?           @map("bank_ifsc")
+  upiId            String?           @map("upi_id")
+  kycStatus        KycStatus         @default(none) @map("kyc_status")
+  kaamScore        Int               @default(500) @map("kaam_score")
+  walletBalance    Int               @default(0) @map("wallet_balance")
+  totalJobsDone    Int               @default(0) @map("total_jobs_done")
+  averageRating    Float             @default(0) @map("average_rating")
+  availabilityStatus AvailabilityStatus @default(available) @map("availability_status")
+  lastSeen         DateTime?         @map("last_seen")
+  createdAt        DateTime          @default(now()) @map("created_at")
+  updatedAt        DateTime          @updatedAt @map("updated_at")
+
+  user             User              @relation(fields: [userId], references: [id])
+  applications     JobApplication[]
+  attendance       Attendance[]
+  gpsLogs          GpsLog[]
+  walletTransactions WalletTransaction[]
+  loans            MicroLoan[]
+  certificates     Certificate[]
+  skillAssessments SkillAssessment[]
+  reviewsReceived  Review[]          @relation("RevieweeRelation")
+
+  @@map("worker_profiles")
+}
+
+model EmployerProfile {
+  id            String   @id @default(uuid())
+  userId        String   @unique @map("user_id")
+  companyName   String?  @map("company_name")
+  businessType  String?  @map("business_type")
+  gstNumber     String?  @map("gst_number")
+  isVerified    Boolean  @default(false) @map("is_verified")
+  escrowBalance Int      @default(0) @map("escrow_balance")
+  averageRating Float    @default(0) @map("average_rating")
+  totalJobsPosted Int    @default(0) @map("total_jobs_posted")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  user          User     @relation(fields: [userId], references: [id])
+  jobs          Job[]
+  payments      Payment[]
+  reviewsGiven  Review[] @relation("ReviewerRelation")
+
+  @@map("employer_profiles")
+}
+
+model UserDevice {
+  id        String   @id @default(uuid())
+  userId    String   @map("user_id")
+  deviceId  String   @map("device_id")
+  fcmToken  String?  @map("fcm_token")
+  platform  String?
+  lastSeen  DateTime @default(now()) @map("last_seen")
+
+  user      User     @relation(fields: [userId], references: [id])
+
+  @@unique([userId, deviceId])
+  @@map("user_devices")
+}
+
+model Job {
+  id               String        @id @default(uuid())
+  employerId       String        @map("employer_id")
+  title            String
+  description      String
+  tradeCategory    TradeCategory @map("trade_category")
+  skills           String[]
+  dailyWage        Int           @map("daily_wage")
+  durationDays     Int           @map("duration_days")
+  workersNeeded    Int           @map("workers_needed")
+  workersFilled    Int           @default(0) @map("workers_filled")
+  startDate        DateTime      @map("start_date")
+  endDate          DateTime      @map("end_date")
+  workStartTime    String        @map("work_start_time")
+  workEndTime      String        @map("work_end_time")
+  locationLat      Float         @map("location_lat")
+  locationLng      Float         @map("location_lng")
+  locationAddress  String        @map("location_address")
+  locationCity     String        @map("location_city")
+  status           JobStatus     @default(active)
+  isUrgent         Boolean       @default(false) @map("is_urgent")
+  isWomenSafe      Boolean       @default(false) @map("is_women_safe")
+  totalEscrowAmount Int          @default(0) @map("total_escrow_amount")
+  aiMatchEnabled   Boolean       @default(true) @map("ai_match_enabled")
+  viewCount        Int           @default(0) @map("view_count")
+  createdAt        DateTime      @default(now()) @map("created_at")
+  updatedAt        DateTime      @updatedAt @map("updated_at")
+
+  employer         EmployerProfile @relation(fields: [employerId], references: [userId])
+  applications     JobApplication[]
+  attendance       Attendance[]
+  payment          Payment?
+  reviews          Review[]
+  disputes         Dispute[]
+
+  @@map("jobs")
+}
+
+model JobApplication {
+  id             String            @id @default(uuid())
+  jobId          String            @map("job_id")
+  workerId       String            @map("worker_id")
+  status         ApplicationStatus @default(applied)
+  aiMatchScore   Float             @default(0) @map("ai_match_score")
+  appliedAt      DateTime          @default(now()) @map("applied_at")
+  updatedAt      DateTime          @updatedAt @map("updated_at")
+
+  job            Job               @relation(fields: [jobId], references: [id])
+  worker         WorkerProfile     @relation(fields: [workerId], references: [userId])
+
+  @@unique([jobId, workerId])
+  @@map("job_applications")
+}
+
+model Attendance {
+  id               String        @id @default(uuid())
+  jobId            String        @map("job_id")
+  workerId         String        @map("worker_id")
+  date             DateTime      @default(now()) @db.Date
+  checkInTime      DateTime?     @map("check_in_time")
+  checkOutTime     DateTime?     @map("check_out_time")
+  checkInLat       Float?        @map("check_in_lat")
+  checkInLng       Float?        @map("check_in_lng")
+  checkOutLat      Float?        @map("check_out_lat")
+  checkOutLng      Float?        @map("check_out_lng")
+  hoursWorked      Float?        @map("hours_worked")
+
+  job              Job           @relation(fields: [jobId], references: [id])
+  worker           WorkerProfile @relation(fields: [workerId], references: [userId])
+
+  @@unique([jobId, workerId, date])
+  @@map("attendance")
+}
+
+model GpsLog {
+  id        String        @id @default(uuid())
+  workerId  String        @map("worker_id")
+  jobId     String?       @map("job_id")
+  lat       Float
+  lng       Float
+  accuracy  Float?
+  loggedAt  DateTime      @default(now()) @map("logged_at")
+
+  worker    WorkerProfile @relation(fields: [workerId], references: [userId])
+
+  @@map("gps_logs")
+}
+
+model Payment {
+  id                  String        @id @default(uuid())
+  jobId               String        @unique @map("job_id")
+  employerId          String        @map("employer_id")
+  amount              Int
+  platformFee         Int           @default(0) @map("platform_fee")
+  workerPayout        Int           @default(0) @map("worker_payout")
+  status              PaymentStatus @default(pending)
+  razorpayOrderId     String?       @unique @map("razorpay_order_id")
+  razorpayPaymentId   String?       @map("razorpay_payment_id")
+  razorpaySignature   String?       @map("razorpay_signature")
+  escrowHeldAt        DateTime?     @map("escrow_held_at")
+  releasedAt          DateTime?     @map("released_at")
+  refundedAt          DateTime?     @map("refunded_at")
+  createdAt           DateTime      @default(now()) @map("created_at")
+  updatedAt           DateTime      @updatedAt @map("updated_at")
+
+  job                 Job           @relation(fields: [jobId], references: [id])
+  employer            EmployerProfile @relation(fields: [employerId], references: [userId])
+
+  @@map("payments")
+}
+
+model WalletTransaction {
+  id          String        @id @default(uuid())
+  workerId    String        @map("worker_id")
+  type        String
+  amount      Int
+  description String?
+  referenceId String?       @map("reference_id")
+  createdAt   DateTime      @default(now()) @map("created_at")
+
+  worker      WorkerProfile @relation(fields: [workerId], references: [userId])
+
+  @@map("wallet_transactions")
+}
+
+model MicroLoan {
+  id           String     @id @default(uuid())
+  workerId     String     @map("worker_id")
+  amount       Int
+  interestRate Float      @default(0) @map("interest_rate")
+  emiCount     Int        @default(3) @map("emi_count")
+  emiAmount    Int        @map("emi_amount")
+  status       LoanStatus @default(pending)
+  purpose      String?
+  disbursedAt  DateTime?  @map("disbursed_at")
+  createdAt    DateTime   @default(now()) @map("created_at")
+
+  worker       WorkerProfile @relation(fields: [workerId], references: [userId])
+
+  @@map("micro_loans")
+}
+
+model Notification {
+  id        String           @id @default(uuid())
+  userId    String           @map("user_id")
+  type      NotificationType
+  title     String
+  body      String
+  data      Json?
+  isRead    Boolean          @default(false) @map("is_read")
+  readAt    DateTime?        @map("read_at")
+  createdAt DateTime         @default(now()) @map("created_at")
+
+  user      User             @relation(fields: [userId], references: [id])
+
+  @@index([userId, isRead])
+  @@map("notifications")
+}
+
+model ChatRoom {
+  id             String    @id @default(uuid())
+  participantIds String[]  @map("participant_ids")
+  jobId          String?   @map("job_id")
+  lastMessageId  String?   @map("last_message_id")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  messages       Message[]
+
+  @@map("chat_rooms")
+}
+
+model Message {
+  id          String    @id @default(uuid())
+  roomId      String    @map("room_id")
+  senderId    String    @map("sender_id")
+  content     String
+  type        String    @default("text")
+  voiceUrl    String?   @map("voice_url")
+  locationLat Float?    @map("location_lat")
+  locationLng Float?    @map("location_lng")
+  isRead      Boolean   @default(false) @map("is_read")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  room        ChatRoom  @relation(fields: [roomId], references: [id])
+  sender      User      @relation("SentMessages", fields: [senderId], references: [id])
+
+  @@index([roomId, createdAt])
+  @@map("messages")
+}
+
+model Review {
+  id          String   @id @default(uuid())
+  jobId       String   @map("job_id")
+  reviewerId  String   @map("reviewer_id")
+  revieweeId  String   @map("reviewee_id")
+  rating      Int
+  comment     String?
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  job         Job      @relation(fields: [jobId], references: [id])
+  reviewer    EmployerProfile @relation("ReviewerRelation", fields: [reviewerId], references: [userId])
+  reviewee    WorkerProfile   @relation("RevieweeRelation", fields: [revieweeId], references: [userId])
+
+  @@unique([jobId, reviewerId, revieweeId])
+  @@map("reviews")
+}
+
+model KaamScore {
+  id             String   @id @default(uuid())
+  workerId       String   @unique @map("worker_id")
+  score          Int      @default(500)
+  attendanceScore Float   @default(0) @map("attendance_score")
+  ratingScore    Float    @default(0) @map("rating_score")
+  punctualityScore Float  @default(0) @map("punctuality_score")
+  completionScore Float   @default(0) @map("completion_score")
+  kycBonus       Int      @default(0) @map("kyc_bonus")
+  disputePenalty Int      @default(0) @map("dispute_penalty")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  @@map("kaam_scores")
+}
+
+model Training {
+  id           String   @id @default(uuid())
+  title        String
+  description  String?
+  tradeCategory TradeCategory? @map("trade_category")
+  language     Language @default(hi)
+  videoUrl     String?  @map("video_url")
+  thumbnailUrl String?  @map("thumbnail_url")
+  durationMins Int?     @map("duration_mins")
+  isActive     Boolean  @default(true) @map("is_active")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  enrollments  TrainingEnrollment[]
+
+  @@map("training_courses")
+}
+
+model TrainingEnrollment {
+  id           String    @id @default(uuid())
+  workerId     String    @map("worker_id")
+  courseId     String    @map("course_id")
+  completedAt  DateTime? @map("completed_at")
+  progressPct  Int       @default(0) @map("progress_pct")
+  enrolledAt   DateTime  @default(now()) @map("enrolled_at")
+
+  course       Training  @relation(fields: [courseId], references: [id])
+
+  @@unique([workerId, courseId])
+  @@map("training_enrollments")
+}
+
+model Certificate {
+  id          String        @id @default(uuid())
+  workerId    String        @map("worker_id")
+  skillName   String        @map("skill_name")
+  issuedBy    String        @map("issued_by")
+  isVerified  Boolean       @default(false) @map("is_verified")
+  fileUrl     String?       @map("file_url")
+  issuedAt    DateTime      @default(now()) @map("issued_at")
+
+  worker      WorkerProfile @relation(fields: [workerId], references: [userId])
+
+  @@map("certificates")
+}
+
+model SkillAssessment {
+  id          String        @id @default(uuid())
+  workerId    String        @map("worker_id")
+  skillName   String        @map("skill_name")
+  videoUrl    String?       @map("video_url")
+  assessedBy  String        @default("pending_review") @map("assessed_by")
+  score       Float?
+  feedback    String?
+  createdAt   DateTime      @default(now()) @map("created_at")
+
+  worker      WorkerProfile @relation(fields: [workerId], references: [userId])
+
+  @@map("skill_assessments")
+}
+
+model Referral {
+  id              String   @id @default(uuid())
+  referrerId      String   @map("referrer_id")
+  referredPhone   String   @map("referred_phone")
+  referredUserId  String?  @map("referred_user_id")
+  status          String   @default("pending")
+  bonusPaid       Int      @default(0) @map("bonus_paid")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  referrer        User     @relation("ReferrerRelation", fields: [referrerId], references: [id])
+
+  @@map("referrals")
+}
+
+model FraudReport {
+  id          String      @id @default(uuid())
+  userId      String      @map("user_id")
+  fraudScore  Float       @default(0) @map("fraud_score")
+  signals     Json?
+  status      FraudStatus @default(flagged)
+  reviewedBy  String?     @map("reviewed_by")
+  createdAt   DateTime    @default(now()) @map("created_at")
+
+  user        User        @relation(fields: [userId], references: [id])
+
+  @@map("fraud_reports")
+}
+
+model SosAlert {
+  id          String    @id @default(uuid())
+  userId      String    @map("user_id")
+  locationLat Float     @map("location_lat")
+  locationLng Float     @map("location_lng")
+  status      SosStatus @default(active)
+  resolvedAt  DateTime? @map("resolved_at")
+  resolvedBy  String?   @map("resolved_by")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  user        User      @relation(fields: [userId], references: [id])
+
+  @@map("sos_alerts")
+}
+
+model EmergencyContact {
+  id             String @id @default(uuid())
+  userId         String @map("user_id")
+  name           String
+  contactPhone   String @map("contact_phone")
+  relationship   String?
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  user           User   @relation(fields: [userId], references: [id])
+
+  @@map("emergency_contacts")
+}
+
+model AuditLog {
+  id        String   @id @default(uuid())
+  userId    String?  @map("user_id")
+  action    String
+  ipAddress String?  @map("ip_address")
+  userAgent String?  @map("user_agent")
+  metadata  Json?
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user      User?    @relation(fields: [userId], references: [id])
+
+  @@index([userId, action])
+  @@map("audit_logs")
+}
+
+model Dispute {
+  id          String        @id @default(uuid())
+  jobId       String        @map("job_id")
+  raisedBy    String        @map("raised_by")
+  againstId   String        @map("against_id")
+  reason      String
+  description String?
+  status      DisputeStatus @default(open)
+  resolution  String?
+  resolvedBy  String?       @map("resolved_by")
+  resolvedAt  DateTime?     @map("resolved_at")
+  createdAt   DateTime      @default(now()) @map("created_at")
+
+  job         Job           @relation(fields: [jobId], references: [id])
+
+  @@map("disputes")
+}
+
+model SupportTicket {
+  id          String   @id @default(uuid())
+  userId      String   @map("user_id")
+  subject     String
+  description String
+  status      String   @default("open")
+  priority    String   @default("normal")
+  assignedTo  String?  @map("assigned_to")
+  resolvedAt  DateTime? @map("resolved_at")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  user        User     @relation(fields: [userId], references: [id])
+
+  @@map("support_tickets")
+}
