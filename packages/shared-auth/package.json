@@ -1,0 +1,1 @@
+{ "name": "@kaamsetu/shared-auth", "version": "1.0.0", "main": "src/index.js", "dependencies": { "jsonwebtoken": "^9.0.2" } }

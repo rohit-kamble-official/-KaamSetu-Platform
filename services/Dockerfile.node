@@ -1,0 +1,29 @@
+# ============================================================
+# KaamSetu — Node.js Service Dockerfile (JavaScript)
+# Used by: auth, user, job, matching, payment,
+#          notification, realtime, admin
+# ============================================================
+
+FROM node:20-alpine AS base
+WORKDIR /app
+RUN apk add --no-cache curl
+
+# Install production deps only
+FROM base AS deps
+COPY package.json ./
+# Copy workspace packages if present
+COPY packages/ /workspace/packages/ 2>/dev/null || true
+RUN npm install --omit=dev --ignore-scripts
+
+# Runtime
+FROM base AS runtime
+ENV NODE_ENV=production
+COPY --from=deps /app/node_modules ./node_modules
+COPY src/ ./src/
+
+# Health check uses PORT env var with fallback
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s \
+  CMD curl -f http://localhost:${PORT:-3001}/health || exit 1
+
+USER node
+CMD ["node", "src/server.js"]
